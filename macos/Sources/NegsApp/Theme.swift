@@ -154,7 +154,6 @@ enum Theme {
         static let stripRebate: CGFloat = 12
         static let stripGap: CGFloat = 5
         static let statusLine: CGFloat = 28
-        static let tray: CGFloat = strip + statusLine
         static let gridGap: CGFloat = 6
         static let gridThumbnail: CGFloat = 176
         /// Space round the photograph: the caption above, two label rows below, always.

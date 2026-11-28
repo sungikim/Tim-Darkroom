@@ -159,6 +159,8 @@ final class EdgeSplitView: NSSplitView {
                 // The grid collapses it without hiding the adjustments, and
                 // Image Only without changing them.
                 guard self.model.mode == .photo, self.model.inspectorShown == item.isCollapsed else { return }
+                // Dragged closed with the tray in it: keeps the stock being tried.
+                if item.isCollapsed { self.model.endTray(keep: true) }
                 // Dragged open in Image Only, which ends it.
                 if !item.isCollapsed { self.model.leaveImageOnly() }
                 self.model.inspectorVisible = !item.isCollapsed
@@ -282,7 +284,7 @@ final class EdgeSplitView: NSSplitView {
     }
 
     /// While the tray is open, Esc goes back to the stock from before it
-    /// opened, Return keeps the one being tried, and ← → step through the
+    /// opened, Return keeps the one being tried, and ↑ ↓ (and ← →) step through the
     /// stocks rather than the photographs (§5.1, §5.2). Typing keeps its keys.
     private func trayKeys(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.window === window, model.tray != nil else { return false }
@@ -299,7 +301,8 @@ final class EdgeSplitView: NSSplitView {
         switch event.keyCode {
         case 53: model.endTray(keep: false)
         case 36, 76: model.endTray(keep: true)
-        case 123, 124: model.stepTray(by: event.keyCode == 123 ? -1 : 1)
+        case 123, 126: model.stepTray(by: -1)
+        case 124, 125: model.stepTray(by: 1)
         default: return false
         }
         return true

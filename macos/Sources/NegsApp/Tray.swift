@@ -41,12 +41,8 @@ import SwiftUI
 /// The tray's order, sizes and words, kept apart from the views so they can
 /// be tested.
 @MainActor enum StockTrayRules {
-    static let tile: CGFloat = 212, picture: CGFloat = 118
-    static let tileGap: CGFloat = 8, groupGap: CGFloat = 20
-    /// The group's name, written up its left side, and the gap after it.
-    static let title: CGFloat = 18, titleGap: CGFloat = 9
-    /// Room round the tiles for the pencil ring.
-    static let inset: CGFloat = 8
+    /// A row's picture: small, so the name beside it has the room.
+    static let picture = CGSize(width: 64, height: 36)
     static let favouritesTitle = "Favourites"
     /// The star's tooltip, and what VoiceOver hears, in the heading's spelling.
     static func starHelp(favourite: Bool) -> String { favourite ? "Remove from favourites" : "Add to favourites" }
@@ -71,12 +67,12 @@ import SwiftUI
     }
 
     /// A tile in the row: its stock, and whether it's the favourites' copy.
-    struct Place: Equatable {
+    struct Place: Hashable {
         let stock: String
         let favourite: Bool
     }
 
-    /// The order ← → step through: the tiles as shown, the favourites first.
+    /// The order ↑ ↓ step through: the rows as shown, the favourites first.
     static func places(_ sections: [Section]) -> [Place] {
         sections.flatMap { section in section.stocks.map { Place(stock: $0.id, favourite: section.favorites) } }
     }
@@ -100,29 +96,6 @@ import SwiftUI
         return places[index]
     }
 
-    static func width(of section: Section) -> CGFloat {
-        let count = CGFloat(section.stocks.count)
-        let tiles: CGFloat = count * tile + max(count - 1, 0) * tileGap
-        return title + titleGap + tiles
-    }
-    /// Where each section starts in the row.
-    static func starts(_ sections: [Section]) -> [CGFloat] {
-        var x = inset, starts: [CGFloat] = []
-        for section in sections {
-            starts.append(x)
-            x += width(of: section) + groupGap
-        }
-        return starts
-    }
-    /// The row's whole width.
-    static func contentWidth(_ sections: [Section]) -> CGFloat {
-        sections.reduce(2 * inset) { $0 + width(of: $1) } + CGFloat(max(sections.count - 1, 0)) * groupGap
-    }
-    /// The left edge of `stock`'s tile in `section`.
-    static func tileX(_ stock: String, in section: Int, of sections: [Section]) -> CGFloat? {
-        guard sections.indices.contains(section), let index = sections[section].stocks.firstIndex(where: { $0.id == stock }) else { return nil }
-        return starts(sections)[section] + title + titleGap + CGFloat(index) * (tile + tileGap)
-    }
     /// The section a stock's tile is shown in: with `favoritesFirst` (as the
     /// tray opens, or once stepped or clicked to among the favourites) the
     /// favourites' copy of a favourite, else its group.
@@ -131,26 +104,14 @@ import SwiftUI
         if favoritesFirst, let index = sections.firstIndex(where: { $0.favorites && has($0) }) { return index }
         return sections.firstIndex { !$0.favorites && has($0) }
     }
-    /// The group in view, underlined in the foot: the last one starting
-    /// within 40 pt of the row's left edge.
-    static func current(scrolledTo x: CGFloat, starts: [CGFloat]) -> Int {
-        starts.lastIndex { $0 <= x + 40 } ?? 0
-    }
-    /// The scroll offset that centres a tile at `tileX` in a row `visible` wide.
-    static func centring(_ tileX: CGFloat, visible: CGFloat, content: CGFloat) -> CGFloat {
-        clamp(tileX - (visible - tile) / 2, visible: visible, content: content)
-    }
-    /// The scroll offset that puts a group 30 pt in from the left, as the foot's index jumps.
-    static func jump(to start: CGFloat, visible: CGFloat, content: CGFloat) -> CGFloat {
-        clamp(start - 30, visible: visible, content: content)
-    }
-    static func clamp(_ x: CGFloat, visible: CGFloat, content: CGFloat) -> CGFloat {
-        min(max(x, 0), max(content - visible, 0))
+    /// The row shown for `stock`: see `section(of:in:favoritesFirst:)`.
+    static func place(of stock: String, in sections: [Section], favoritesFirst: Bool) -> Place? {
+        section(of: stock, in: sections, favoritesFirst: favoritesFirst).map { Place(stock: stock, favourite: sections[$0].favorites) }
     }
 
     /// The foot's hint: how to try before anything is tried, how to keep or go back after.
     static func hint(before: String?) -> String {
-        guard let before else { return "click to try · ← → to step" }
+        guard let before else { return "click to try · ↑ ↓ to step" }
         return "return keeps · esc goes back to \(before)"
     }
     /// While searching the index gives way to the count.
@@ -162,34 +123,37 @@ import SwiftUI
     }
 }
 
-/// Where the strip and the status line were: the stocks as tiles of the
-/// photograph developed with each, and a foot with the group index, the hint,
-/// Search and Done. A click tries a stock and the tray stays open (§4.5).
+/// In the inspector's column, in place of the adjustments: the stocks as a
+/// list, each a small picture of the photograph developed with it beside its
+/// name, under a head with Search and over a foot with the hint and Done.
+/// A click tries a stock and the tray stays open (§4.5).
 struct StockTray: View {
     let model: EditorModel
     let visit: TrayVisit
-    @State private var scroll = TrayScroll()
 
     var body: some View {
         let sections = Self.sections(model: model, visit: visit)
         VStack(alignment: .leading, spacing: 0) {
+            TrayHead(model: model, visit: visit)
+            Rectangle().fill(Theme.Film.line).frame(height: 1)
             ZStack(alignment: .topLeading) {
-                // A row of its own each visit: its tiles are made once with
+                // A list of its own each visit: its rows are made once with
                 // the visit, so the paper's name clicked in the film tray
-                // would otherwise keep the film tiles under the papers' foot.
-                TrayRow(model: model, visit: visit, sections: sections, scroll: scroll, opensOnScan: visit.opensOnScan)
+                // would otherwise keep the film rows under the papers' foot.
+                TrayList(model: model, visit: visit, sections: sections)
                     .id(ObjectIdentifier(visit))
                 if sections.isEmpty {
                     Text(StockTrayRules.noMatch(visit.query, paper: visit.paper))
                         .font(Theme.serif(16, italic: true)).foregroundStyle(Theme.Film.dim)
-                        .padding(.top, 46).padding(.leading, 30)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 18).padding(.horizontal, Theme.Size.gutter)
                 }
             }
-            .frame(height: Theme.Size.strip)
-            TrayFoot(model: model, visit: visit, sections: sections, scroll: scroll)
+            .frame(maxHeight: .infinity)
+            Rectangle().fill(Theme.Film.line).frame(height: 1)
+            TrayFoot(model: model, visit: visit, sections: sections)
         }
-        .frame(height: Theme.Size.tray)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.film)
         .background(TrayHitArea(model: model))
         .accessibilityElement(children: .contain)
@@ -217,155 +181,55 @@ struct StockTray: View {
     }
 }
 
-/// The row's scroll view and the group in view, shared by the row and the foot.
-@MainActor @Observable final class TrayScroll {
-    var group = 0
-    @ObservationIgnored weak var view: NSScrollView?
-
-    func scroll(to x: CGFloat, animated: Bool) {
-        guard let view else { return }
-        let clip = view.contentView
-        let origin = NSPoint(x: x, y: clip.bounds.origin.y)
-        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.25
-                context.allowsImplicitAnimation = true
-                clip.animator().setBoundsOrigin(origin)
-            }
-        } else {
-            clip.setBoundsOrigin(origin)
-        }
-        view.reflectScrolledClipView(clip)
-    }
-    var offset: CGFloat { view?.contentView.bounds.origin.x ?? 0 }
-    var visible: CGFloat { view?.contentView.bounds.width ?? 0 }
-}
-
-/// The tiles in an AppKit scroll view, so a vertical wheel scrolls them
-/// sideways and the group in view can be followed.
-private struct TrayRow: NSViewRepresentable {
+/// The rows in a scroll view that follows the stock being tried.
+private struct TrayList: View {
     let model: EditorModel
     let visit: TrayVisit
     let sections: [StockTrayRules.Section]
-    let scroll: TrayScroll
-    /// Read here so a late answer from the check updates the row.
-    let opensOnScan: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func makeNSView(context: Context) -> TrayScrollView {
-        let view = TrayScrollView()
-        view.drawsBackground = false
-        view.hasHorizontalScroller = false
-        view.hasVerticalScroller = false
-        view.verticalScrollElasticity = .none
-        view.horizontalScrollElasticity = .allowed
-        let tiles = NSHostingView(rootView: TrayTiles(model: model, visit: visit))
-        tiles.translatesAutoresizingMaskIntoConstraints = false
-        view.documentView = tiles
-        let clip = view.contentView
-        NSLayoutConstraint.activate([
-            tiles.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            tiles.topAnchor.constraint(equalTo: clip.topAnchor),
-            tiles.heightAnchor.constraint(equalTo: clip.heightAnchor),
-        ])
-        clip.postsBoundsChangedNotifications = true
-        context.coordinator.observe(clip)
-        scroll.view = view
-        context.coordinator.update(self)
-        // It opens on the current stock, or on Scan.
-        DispatchQueue.main.async { context.coordinator.opening() }
-        return view
-    }
-
-    func updateNSView(_ view: TrayScrollView, context: Context) {
-        scroll.view = view
-        context.coordinator.update(self)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    @MainActor final class Coordinator: NSObject {
-        private var row: TrayRow?
-        private var stock: String?
-        private var query: String?
-        private var observer: NSObjectProtocol?
-        /// The opening scroll is done; Scan has been shown.
-        private var opened = false, shownScan = false
-
-        func observe(_ clip: NSClipView) {
-            observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.follow() }
+    var body: some View {
+        let current = visit.paper ? model.paper : model.film
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                TrayTiles(model: model, visit: visit)
             }
-        }
-        deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
-
-        func update(_ row: TrayRow) {
-            self.row = row
-            let current = row.visit.paper ? row.model.paper : row.model.film
+            // It opens on the current stock, or on Scan.
+            .onAppear {
+                DispatchQueue.main.async {
+                    if visit.opensOnScan { showStart(proxy, animated: false) } else { reveal(current, proxy, centring: true) }
+                }
+            }
             // The check answered after the tray opened: Scan, if nothing else was tried or searched for.
-            if opened, row.opensOnScan, !shownScan, current == row.visit.beforeID, row.visit.query.isEmpty {
-                DispatchQueue.main.async { self.showScan(animated: true) }
+            .onChange(of: visit.opensOnScan) { _, scan in
+                if scan, current == visit.beforeID, visit.query.isEmpty { showStart(proxy, animated: true) }
             }
-            defer { stock = current; query = row.visit.query; follow() }
-            guard let stock, let query else { return }
-            if query != row.visit.query {
-                // Each search starts at the first match; clearing it goes back to the stock.
-                if row.visit.query.isEmpty { DispatchQueue.main.async { self.reveal(centring: true, animated: false) } }
-                else { row.scroll.scroll(to: 0, animated: false) }
-            } else if stock != current {
-                // Stepped to (or tried from the search's first match): shown if out of view.
-                DispatchQueue.main.async { self.reveal(centring: false, animated: true) }
+            // Each search starts at the first match; clearing it goes back to the stock.
+            .onChange(of: visit.query) { _, query in
+                if query.isEmpty { DispatchQueue.main.async { reveal(current, proxy, centring: true) } }
+                else { showStart(proxy, animated: false) }
             }
+            // Stepped to (or tried from the search's first match): shown if out of view.
+            .onChange(of: current) { _, stock in reveal(stock, proxy, centring: false) }
         }
+    }
 
-        func opening() {
-            opened = true
-            if row?.opensOnScan == true { showScan(animated: false) } else { reveal(centring: true, animated: false) }
-        }
+    /// Shows the stock's row, the copy the arrows go on from: centred, or
+    /// only if it's out of view.
+    private func reveal(_ stock: String, _ proxy: ScrollViewProxy, centring: Bool) {
+        guard let place = StockTrayRules.place(of: stock, in: sections, favoritesFirst: visit.inFavourites) else { return }
+        if centring { proxy.scrollTo(place, anchor: .center) }
+        else { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(place) } }
+    }
 
-        /// Scan, the row's first group, at its start.
-        func showScan(animated: Bool) {
-            guard let row, !shownScan else { return }
-            shownScan = true
-            row.scroll.scroll(to: 0, animated: animated)
-        }
-
-        /// Shows the current stock's tile, the copy the arrows go on from:
-        /// centred, or only if it's out of view.
-        func reveal(centring: Bool, animated: Bool) {
-            guard let row else { return }
-            let sections = row.sections, scroll = row.scroll
-            let current = row.visit.paper ? row.model.paper : row.model.film
-            let content = StockTrayRules.contentWidth(sections), visible = scroll.visible
-            guard let section = StockTrayRules.section(of: current, in: sections, favoritesFirst: row.visit.inFavourites),
-                  let x = StockTrayRules.tileX(current, in: section, of: sections) else { return }
-            if !centring, x >= scroll.offset, x + StockTrayRules.tile <= scroll.offset + visible { return }
-            scroll.scroll(to: StockTrayRules.centring(x, visible: visible, content: content), animated: animated)
-        }
-
-        private func follow() {
-            guard let row else { return }
-            let group = StockTrayRules.current(scrolledTo: row.scroll.offset, starts: StockTrayRules.starts(row.sections))
-            if row.scroll.group != group { row.scroll.group = group }
-        }
+    /// The list's first group, at its top.
+    private func showStart(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard let first = sections.first else { return }
+        withAnimation(animated && !reduceMotion ? .easeOut(duration: 0.25) : nil) { proxy.scrollTo(first.id, anchor: .top) }
     }
 }
 
-/// A vertical wheel scrolls the row sideways; a trackpad's sideways swipe
-/// scrolls it as usual.
-final class TrayScrollView: NSScrollView {
-    override func scrollWheel(with event: NSEvent) {
-        guard abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), let document = documentView else {
-            return super.scrollWheel(with: event)
-        }
-        let step = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
-        let clip = contentView
-        let x = min(max(clip.bounds.origin.x - step, 0), max(document.frame.width - clip.bounds.width, 0))
-        clip.setBoundsOrigin(NSPoint(x: x, y: clip.bounds.origin.y))
-        reflectScrolledClipView(clip)
-    }
-}
-
-/// The groups of tiles, each with its name written up its left side.
+/// The groups of rows, each under its name.
 struct TrayTiles: View {
     let model: EditorModel
     let visit: TrayVisit
@@ -375,17 +239,17 @@ struct TrayTiles: View {
         let previews = model.previews
         let current = paper ? model.paper : model.film
         let tried = current != visit.beforeID
-        HStack(alignment: .top, spacing: StockTrayRules.groupGap) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(StockTray.sections(model: model, visit: visit)) { section in
-                HStack(alignment: .top, spacing: StockTrayRules.titleGap) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(section.title)
-                        .font(Theme.serif(13.5, italic: true)).foregroundStyle(Theme.Film.label)
-                        .lineLimit(1).fixedSize()
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: StockTrayRules.title, height: StockTrayRules.picture)
+                        .font(Theme.serif(13.5, italic: true)).foregroundStyle(Theme.Film.dim)
+                        .lineLimit(1)
+                        .padding(.top, 14).padding(.bottom, 3)
                         .accessibilityAddTraits(.isHeader)
-                    HStack(alignment: .top, spacing: StockTrayRules.tileGap) {
-                        ForEach(section.stocks) { stock in
+                        .id(section.id)
+                    ForEach(section.stocks) { stock in
+                        Group {
                             if stock.id == NegativeScan.stockID {
                                 NegativeTile(selected: model.isNegative, before: tried && visit.before.params["workflow.route"].string == NegativeScan.route,
                                              choose: { visit.inFavourites = false; model.tryStock(stock.id) })
@@ -397,15 +261,16 @@ struct TrayTiles: View {
                                          choose: { visit.inFavourites = section.favorites; model.tryStock(stock.id) })
                             }
                         }
+                        .id(StockTrayRules.Place(stock: stock.id, favourite: section.favorites))
                     }
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(section.title)
             }
         }
-        .padding(.horizontal, StockTrayRules.inset)
-        .padding(.top, 9)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, Theme.Size.gutter)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { setShown(true) }
         .onDisappear { setShown(false) }
     }
@@ -416,13 +281,69 @@ struct TrayTiles: View {
     }
 }
 
-/// A stock's tile: the photograph developed with it, and its name. The one
-/// being tried is ringed in pencil and its name is in `paper` 600; the one
-/// the tray opened on says "before" once another is tried.
+/// A row: a small picture, and the name large beside it. The one being
+/// tried is ringed in pencil and its name is in `paper` 600; the one the
+/// tray opened on says "before" once another is tried.
+private struct TrayRow: View {
+    let name: String
+    /// Under the name, where there's no "before".
+    var detail: String?
+    /// Not developed yet, or nothing to develop: a blank.
+    var image: CGImage?
+    /// How the canvas shows the photograph: the picture is developed unturned, as the preview is.
+    var orientation: Orientation?
+    /// An older edit of this photograph.
+    var dimmed = false
+    let selected: Bool
+    let before: Bool
+    let hovering: Bool
+
+    var body: some View {
+        let size = StockTrayRules.picture
+        HStack(alignment: .center, spacing: 14) {
+            Rectangle().fill(Theme.Film.blank)
+                .frame(width: size.width, height: size.height)
+                .overlay {
+                    if let image, let orientation {
+                        OrientedTileImage(image: image, orientation: orientation)
+                            .frame(width: size.width, height: size.height)
+                            .opacity(dimmed ? 0.55 : 1)
+                    }
+                }
+                .clipped()
+                .overlay {
+                    if selected {
+                        PencilRing().stroke(Theme.Film.accent, style: StrokeStyle(lineWidth: PencilRing.lineWidth, lineCap: .round))
+                            .padding(EdgeInsets(top: -4, leading: -5, bottom: -4, trailing: -5))
+                            .rotationEffect(PencilRing.tilt(-1))
+                            .allowsHitTesting(false)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .font(Theme.serif(16, weight: selected ? 600 : 400))
+                    .foregroundStyle(selected || hovering ? Theme.Film.paper : Theme.Film.label)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                if before {
+                    Text("before").font(Theme.serif(13, italic: true)).foregroundStyle(Theme.Film.dim)
+                } else if let detail {
+                    Text(detail).font(Theme.serif(12.5, italic: true)).foregroundStyle(Theme.Film.dim)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 7)
+        // The star's place.
+        .padding(.trailing, 26)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A stock's row: the photograph developed with it, and its name.
 private struct TrayTile: View {
     let stock: Stock
     let tile: PreviewTile
-    /// How the canvas shows the photograph: the tile is developed unturned, as the preview is.
     let orientation: Orientation
     let selected: Bool
     let before: Bool
@@ -433,38 +354,8 @@ private struct TrayTile: View {
 
     var body: some View {
         Button(action: choose) {
-            VStack(alignment: .leading, spacing: 4) {
-                // Not developed yet: a blank; an older edit of this photograph: dimmed.
-                Rectangle().fill(Theme.Film.blank)
-                    .frame(width: StockTrayRules.tile, height: StockTrayRules.picture)
-                    .overlay {
-                        if let image = tile.image {
-                            OrientedTileImage(image: image, orientation: orientation)
-                                .frame(width: StockTrayRules.tile, height: StockTrayRules.picture)
-                                .opacity(tile.dimmed ? 0.55 : 1)
-                        }
-                    }
-                    .clipped()
-                    .overlay {
-                        if selected {
-                            PencilRing().stroke(Theme.Film.accent, style: StrokeStyle(lineWidth: PencilRing.lineWidth, lineCap: .round))
-                                .padding(EdgeInsets(top: -6, leading: -7, bottom: -1, trailing: -7))
-                                .rotationEffect(PencilRing.tilt(-1))
-                                .allowsHitTesting(false)
-                        }
-                    }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(stock.name)
-                        .font(Theme.serif(14, weight: selected ? 600 : 400))
-                        .foregroundStyle(selected ? Theme.Film.paper : before || hovering ? Theme.Film.label : Theme.Film.dim)
-                        .lineLimit(1).truncationMode(.tail)
-                    if before {
-                        Text("before").font(Theme.serif(13, italic: true)).foregroundStyle(Theme.Film.dim).fixedSize()
-                    }
-                }
-                .frame(width: StockTrayRules.tile, alignment: .leading)
-            }
-            .contentShape(Rectangle())
+            TrayRow(name: stock.name, image: tile.image, orientation: orientation, dimmed: tile.dimmed,
+                    selected: selected, before: before, hovering: hovering)
         }
         .buttonStyle(.plain)
         .focusable(false)
@@ -472,26 +363,24 @@ private struct TrayTile: View {
         .accessibilityLabel(stock.name)
         .accessibilityValue(selected ? (before ? "" : "Trying") : before ? "Before" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        // Over the picture's corner, outside the tile's own button so a
-        // click stars rather than tries. Shown on a favourite, or while the
-        // pointer is over the tile.
-        .overlay(alignment: .topTrailing) {
+        // At the row's end, outside the row's own button so a click stars
+        // rather than tries. Shown on a favourite, or while the pointer is
+        // over the row.
+        .overlay(alignment: .trailing) {
             if favorite || hovering {
                 Button(action: toggleFavorite) {
                     StarShape()
                         .fill(favorite ? Theme.Film.accent : .clear)
                         .overlay {
-                            StarShape().stroke(favorite ? Theme.Film.accent : Theme.onPhoto,
+                            StarShape().stroke(favorite ? Theme.Film.accent : Theme.Film.label,
                                                style: StrokeStyle(lineWidth: favorite ? 1.2 : 1.4, lineJoin: .round))
                         }
                         .frame(width: 15, height: 15)
-                        .shadow(color: .black.opacity(0.8), radius: 1.5)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .focusable(false)
-                .padding(5)
                 .help(StockTrayRules.starHelp(favourite: favorite))
                 .accessibilityLabel(StockTrayRules.starLabel(stock.name, favourite: favorite))
             }
@@ -521,8 +410,9 @@ struct OrientedTileImage: View {
     }
 }
 
-/// The film tray's "Your negative": no develop to show, so words on the
-/// blank, ringed while the photograph is read as a negative.
+/// The film tray's "Your negative": no develop to show, so a blank and
+/// what it does under its name, ringed while the photograph is read as a
+/// negative.
 private struct NegativeTile: View {
     let selected: Bool
     let before: Bool
@@ -531,34 +421,7 @@ private struct NegativeTile: View {
 
     var body: some View {
         Button(action: choose) {
-            VStack(alignment: .leading, spacing: 4) {
-                Rectangle().fill(Theme.Film.blank)
-                    .frame(width: StockTrayRules.tile, height: StockTrayRules.picture)
-                    .overlay {
-                        Text(NegativeScan.tileText)
-                            .font(Theme.serif(15, italic: true)).foregroundStyle(Theme.Film.label)
-                            .multilineTextAlignment(.center).padding(.horizontal, 18)
-                    }
-                    .overlay {
-                        if selected {
-                            PencilRing().stroke(Theme.Film.accent, style: StrokeStyle(lineWidth: PencilRing.lineWidth, lineCap: .round))
-                                .padding(EdgeInsets(top: -6, leading: -7, bottom: -1, trailing: -7))
-                                .rotationEffect(PencilRing.tilt(-1))
-                                .allowsHitTesting(false)
-                        }
-                    }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(NegativeScan.name)
-                        .font(Theme.serif(14, weight: selected ? 600 : 400))
-                        .foregroundStyle(selected ? Theme.Film.paper : before || hovering ? Theme.Film.label : Theme.Film.dim)
-                        .lineLimit(1)
-                    if before {
-                        Text("before").font(Theme.serif(13, italic: true)).foregroundStyle(Theme.Film.dim).fixedSize()
-                    }
-                }
-                .frame(width: StockTrayRules.tile, alignment: .leading)
-            }
-            .contentShape(Rectangle())
+            TrayRow(name: NegativeScan.name, detail: NegativeScan.tileText, selected: selected, before: before, hovering: hovering)
         }
         .buttonStyle(.plain)
         .focusable(false)
@@ -586,33 +449,22 @@ struct StarShape: Shape {
     }
 }
 
-/// The tray's foot: the group index (the count while searching), the hint,
-/// Search (films only) and Done.
-private struct TrayFoot: View {
+/// The tray's head: which stocks these are, and Search (films only).
+private struct TrayHead: View {
     let model: EditorModel
     let visit: TrayVisit
-    let sections: [StockTrayRules.Section]
-    let scroll: TrayScroll
     @State private var searching = false
 
     var body: some View {
-        let current = visit.paper ? model.paper : model.film
-        let before = current == visit.beforeID ? nil : (visit.paper ? model.papers : model.films).first { $0.id == visit.beforeID }?.name
-        HStack(alignment: .center, spacing: 12) {
-            if visit.query.trimmingCharacters(in: .whitespaces).isEmpty {
-                index
-            } else {
-                Text(StockTrayRules.matches(sections.reduce(0) { $0 + $1.stocks.count }))
-                    .font(Theme.serif(13, italic: true)).foregroundStyle(Theme.Film.label).lineLimit(1)
-            }
-            Spacer(minLength: 12)
-            Text(StockTrayRules.hint(before: before))
-                .font(Theme.serif(13, italic: true)).foregroundStyle(Theme.Film.dim).lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(-1)
+        HStack(alignment: .center, spacing: 16) {
+            Text(visit.paper ? "Papers" : visit.readAs ? "Negative film" : "Films")
+                .font(Theme.serif(16, weight: 600)).foregroundStyle(Theme.Film.paper)
+                .lineLimit(1).fixedSize()
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
             if !visit.paper {
                 TraySearchField(visit: visit, editing: $searching, submit: submit, cancel: cancel)
-                    .frame(width: 130, height: 18)
+                    .frame(width: 150, height: 18)
                     .padding(.bottom, 1)
                     .overlay(alignment: .bottom) {
                         if searching {
@@ -621,35 +473,10 @@ private struct TrayFoot: View {
                             Rectangle().fill(Theme.Film.line).frame(height: 1)
                         }
                     }
-                    .padding(.leading, 6)
-            }
-            if visit.paper, !visit.readAs {
-                KeepPaperWord(model: model).padding(.leading, 6)
-            }
-            Button { model.endTray(keep: true) } label: {
-                Text("Done").font(Theme.serif(14, weight: 600)).foregroundStyle(Theme.Film.paper)
-            }
-            .buttonStyle(.plain)
-            .focusable(false)
-            .padding(.leading, 10)
-            .help("Keep this \(visit.paper ? "paper" : "film") (Return)")
-        }
-        .padding(.leading, 18).padding(.trailing, 18).padding(.bottom, 2)
-        .frame(height: Theme.Size.statusLine)
-    }
-
-    /// The groups as words; the one in view underlined in pencil. A click jumps to it.
-    private var index: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            ForEach(Array(sections.enumerated()), id: \.offset) { offset, section in
-                IndexWord(title: section.title, selected: offset == scroll.group) {
-                    let starts = StockTrayRules.starts(sections)
-                    scroll.scroll(to: StockTrayRules.jump(to: starts[offset], visible: scroll.visible,
-                                                          content: StockTrayRules.contentWidth(sections)), animated: true)
-                }
             }
         }
-        .fixedSize()
+        .padding(.horizontal, Theme.Size.gutter)
+        .frame(height: Theme.Size.paneHeader)
     }
 
     /// Return in Search tries the first match; with nothing typed it keeps.
@@ -660,6 +487,40 @@ private struct TrayFoot: View {
     /// Esc in Search clears it; in an empty Search it goes back, as anywhere in the tray.
     private func cancel() {
         if visit.query.isEmpty { model.endTray(keep: false) } else { visit.query = "" }
+    }
+}
+
+/// The tray's foot: the count while searching, the hint, the paper lock
+/// (papers only) and Done.
+private struct TrayFoot: View {
+    let model: EditorModel
+    let visit: TrayVisit
+    let sections: [StockTrayRules.Section]
+
+    var body: some View {
+        let current = visit.paper ? model.paper : model.film
+        let before = current == visit.beforeID ? nil : (visit.paper ? model.papers : model.films).first { $0.id == visit.beforeID }?.name
+        let matches = visit.query.trimmingCharacters(in: .whitespaces).isEmpty ? "" : StockTrayRules.matches(sections.reduce(0) { $0 + $1.stocks.count })
+        VStack(alignment: .leading, spacing: 6) {
+            if !matches.isEmpty {
+                Text(matches).font(Theme.serif(13, italic: true)).foregroundStyle(Theme.Film.label).lineLimit(1)
+            }
+            Text(StockTrayRules.hint(before: before))
+                .font(Theme.serif(13, italic: true)).foregroundStyle(Theme.Film.dim)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if visit.paper, !visit.readAs { KeepPaperWord(model: model) }
+                Spacer(minLength: 12)
+                Button { model.endTray(keep: true) } label: {
+                    Text("Done").font(Theme.serif(14, weight: 600)).foregroundStyle(Theme.Film.paper)
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .help("Keep this \(visit.paper ? "paper" : "film") (Return)")
+            }
+        }
+        .padding(.horizontal, Theme.Size.gutter)
+        .padding(.vertical, 10)
     }
 }
 
@@ -690,30 +551,6 @@ private struct KeepPaperWord: View {
         .accessibilityLabel("Keep paper when changing film")
         .accessibilityValue(kept ? "On" : "Off")
         .accessibilityAddTraits(kept ? .isSelected : [])
-    }
-}
-
-private struct IndexWord: View {
-    let title: String
-    let selected: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Theme.serif(13, italic: true))
-                .foregroundStyle(selected ? Theme.Film.paper : hovering ? Theme.Film.label : Theme.Film.dim)
-                .padding(.bottom, 3)
-                .overlay(alignment: .bottom) {
-                    if selected { PencilStroke().pencil(onFilm: true).frame(height: 5).allowsHitTesting(false) }
-                }
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .onHover { hovering = $0 }
-        .accessibilityLabel("Show \(title)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

@@ -204,7 +204,8 @@ import UserNotifications
     private(set) var imageOnly = false
     /// The strip and the inspector as shown now: as set, unless Image Only hides them.
     var stripShown: Bool { filmstripVisible && !imageOnly }
-    var inspectorShown: Bool { inspectorVisible && !imageOnly }
+    /// The open tray is in the inspector's column, so it shows it.
+    var inspectorShown: Bool { tray != nil || (inspectorVisible && !imageOnly) }
     /// T is held: the photograph on the canvas is turned upside down, to
     /// judge its composition alone, as Cartier-Bresson read his contact
     /// sheets. Display only: nothing renders, saves or exports differently.
@@ -981,7 +982,7 @@ import UserNotifications
         if tile.shown == PreviewTile.Key(generation: sourceGeneration, request: request) { trialImage = image }
     }
 
-    /// ← →: the previous or next stock, in the tray's order, through the
+    /// ↑ ↓ (and ← →): the previous or next stock, in the tray's order, through the
     /// favourites and on into the groups; among the matches while searching.
     func stepTray(by offset: Int) {
         guard let tray else { return }

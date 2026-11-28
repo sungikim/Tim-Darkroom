@@ -248,11 +248,7 @@ struct EditorCanvas: View {
             } else {
                 CanvasArea(model: model, dropping: dropTargeted)
             }
-            // The tray takes the strip's and the status line's place (§4.5),
-            // in Image Only too, which comes back when it closes.
-            if let tray = model.tray, !grid {
-                StockTray(model: model, visit: tray)
-            } else if !dropTargeted, !model.imageOnly {
+            if !dropTargeted, !model.imageOnly {
                 VStack(spacing: 0) {
                     // It stays under the grid's sheet, which folds back into it.
                     if model.stripShown, model.source != nil, !comparing {
@@ -260,8 +256,6 @@ struct EditorCanvas: View {
                     }
                     // None in the empty window (§4.14).
                     if model.source != nil || model.exporting || model.batch != nil {
-                        // No rule: strip and status line are 186 pt, the
-                        // tray's height, so the photograph doesn't move (§2.3).
                         StatusBar(model: model)
                     }
                 }
@@ -306,6 +300,9 @@ struct InspectorPanel: View {
             Theme.panel
             if !built { Color.clear }
             else if let session = model.cropSession { CropInspector(model: model, session: session) }
+            // The film or paper tray takes the adjustments' place while it's
+            // open (§4.5), in Image Only too, which comes back when it closes.
+            else if let tray = model.tray, model.mode != .grid { StockTray(model: model, visit: tray) }
             else {
                 // Compare against the original, with the original active:
                 // the panel dims, as nothing on it applies.

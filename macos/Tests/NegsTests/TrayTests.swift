@@ -72,28 +72,19 @@ import XCTest
         XCTAssertEqual(step("a2", inFavourites: true, -1), Place(stock: "a1", favourite: false), "Not a favourite: its group's copy")
     }
 
-    func testRowGeometry() {
+    func testRowPlaces() {
         let sections = [StockTrayRules.Section(title: "Favourites", stocks: [stock("b", "B")], favorites: true),
                         StockTrayRules.Section(title: "A", stocks: [stock("a", "A"), stock("b", "B")], favorites: false)]
-        // 8 inset; a section is its title (18), 9, then 212-wide tiles 8 apart; sections 20 apart.
-        let starts: [CGFloat] = [8, 8 + 18 + 9 + 212 + 20]
-        XCTAssertEqual(StockTrayRules.starts(sections), starts)
-        let first: CGFloat = 18 + 9 + 212, second: CGFloat = 18 + 9 + 2 * 212 + 8
-        XCTAssertEqual(StockTrayRules.contentWidth(sections), 8 + first + 20 + second + 8)
-        XCTAssertEqual(StockTrayRules.tileX("b", in: 1, of: sections), 267 + 27 + 220)
-        XCTAssertNil(StockTrayRules.tileX("a", in: 0, of: sections))
         XCTAssertEqual(StockTrayRules.section(of: "b", in: sections), 0, "Opens on a favourite's copy among the favourites")
         XCTAssertEqual(StockTrayRules.section(of: "b", in: sections, favoritesFirst: false), 1, "A step shows it in its group")
-        XCTAssertEqual(StockTrayRules.current(scrolledTo: 0, starts: [8, 267]), 0)
-        XCTAssertEqual(StockTrayRules.current(scrolledTo: 230, starts: [8, 267]), 1, "Within 40 pt of the left edge counts as in view")
-        XCTAssertEqual(StockTrayRules.centring(700, visible: 600, content: 1000), 400, "Clamped to the row's end")
-        XCTAssertEqual(StockTrayRules.centring(300, visible: 600, content: 2000), 300 - 194)
-        XCTAssertEqual(StockTrayRules.jump(to: 8, visible: 600, content: 2000), 0)
-        XCTAssertEqual(StockTrayRules.jump(to: 500, visible: 600, content: 2000), 470)
+        XCTAssertEqual(StockTrayRules.place(of: "b", in: sections, favoritesFirst: true), StockTrayRules.Place(stock: "b", favourite: true))
+        XCTAssertEqual(StockTrayRules.place(of: "b", in: sections, favoritesFirst: false), StockTrayRules.Place(stock: "b", favourite: false))
+        XCTAssertEqual(StockTrayRules.place(of: "a", in: sections, favoritesFirst: true), StockTrayRules.Place(stock: "a", favourite: false))
+        XCTAssertNil(StockTrayRules.place(of: "c", in: sections, favoritesFirst: true))
     }
 
     func testFootWords() {
-        XCTAssertEqual(StockTrayRules.hint(before: nil), "click to try · ← → to step")
+        XCTAssertEqual(StockTrayRules.hint(before: nil), "click to try · ↑ ↓ to step")
         XCTAssertEqual(StockTrayRules.hint(before: "Kodak Gold 200"), "return keeps · esc goes back to Kodak Gold 200")
         XCTAssertEqual(StockTrayRules.matches(1), "1 match · return tries the first")
         XCTAssertEqual(StockTrayRules.matches(3), "3 matches · return tries the first")
@@ -375,44 +366,33 @@ import XCTest
         let (model, _, fixture) = try await opened()
         defer { model.shutdown(); try? FileManager.default.removeItem(at: fixture) }
         _ = NSApplication.shared
-        // Where the window puts the tray (NegsApp's body).
+        // Where the window puts the tray (`InspectorPanel`).
         struct Slot: View {
             let model: EditorModel
             var body: some View {
                 if let tray = model.tray { StockTray(model: model, visit: tray) } else { Color.clear }
             }
         }
-        let host = NSHostingView(rootView: Slot(model: model).frame(width: 900, height: Theme.Size.tray))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: Theme.Size.tray), styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: Slot(model: model).frame(width: 404, height: 700))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 404, height: 700), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
 
-        func tiles() -> [NSHostingView<TrayTiles>] {
-            func walk(_ view: NSView) -> [NSHostingView<TrayTiles>] {
-                (view as? NSHostingView<TrayTiles>).map { [$0] } ?? view.subviews.flatMap(walk)
-            }
-            return walk(host)
-        }
         func settle() async throws {
             for _ in 0..<5 { host.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
         }
 
         model.openTray(paper: false)
         try await settle()
-        let films = try XCTUnwrap(tiles().first, "The film tray's tiles are in the window")
-        XCTAssertFalse(films.rootView.visit.paper)
+        XCTAssertFalse(try XCTUnwrap(model.tray).paper)
         XCTAssertTrue(model.previews.filmShown)
 
         model.openTray(paper: true)
         try await settle()
         let visit = try XCTUnwrap(model.tray)
         XCTAssertTrue(visit.paper)
-        let shown = tiles()
-        XCTAssertEqual(shown.count, 1)
-        let papers = try XCTUnwrap(shown.first)
-        XCTAssertTrue(papers.rootView.visit === visit, "The tiles are the paper visit's, not the film visit's")
-        let ids = Set(StockTray.sections(model: model, visit: papers.rootView.visit).flatMap(\.stocks).map(\.id))
+        let ids = Set(StockTray.sections(model: model, visit: visit).flatMap(\.stocks).map(\.id))
         XCTAssertTrue(ids.isSubset(of: Set(model.papers.map(\.id))), "Only papers under the papers' foot")
         XCTAssertTrue(model.previews.paperShown, "The paper tiles develop")
         XCTAssertFalse(model.previews.filmShown, "The film tiles stop developing")
